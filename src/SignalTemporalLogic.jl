@@ -41,6 +41,7 @@ export
     ∇ρ̃,
     @formula
 
-include("stl.jl")
+#include("stl.jl")
+include("stl_nb_strip.jl")
 
 end # module
