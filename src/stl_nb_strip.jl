@@ -72,10 +72,9 @@ begin
 	ρ(x::AbstractMatrix, ϕ::Predicate) = ϕ.μ(x[:, 1]) - ϕ.c
 	ρ̃(x, ϕ::Predicate, w=W) = ρ(x, ϕ)
 
-	ρ_vec(x, ϕ::Predicate) = map(col -> ϕ.μ(col) - ϕ.c, eachcol(x))
-	ρ_vec(x::Trace, ϕ::Predicate) = ρ_vec(x.x, ϕ)
-	ρ̃_vec(x, ϕ::Predicate, w=W) = ρ_vec(x, ϕ)
-
+    ρ(x, ϕ::Predicate, ::Colon) = map(col -> ϕ.μ(col) - ϕ.c, eachcol(x))
+    ρ(x::Trace, ϕ::Predicate, ::Colon) = ρ(x.x, ϕ, :)
+	ρ̃_vec(x, ϕ::Predicate, w=W) = ρ_vec(x, ϕ, :)
 end
 
 begin
@@ -87,14 +86,14 @@ begin
 
 	(ϕ::FlippedPredicate)(x::Union{Real, Vector}) = map(xₜ->all(xₜ .< ϕ.c), ϕ.μ(x))
 	ρ(x::Union{Real, Vector}, ϕ::FlippedPredicate) = map(xₜ->ϕ.c - xₜ, ϕ.μ(x))
-	
+    
 	(ϕ::FlippedPredicate)(x::AbstractMatrix) = ϕ.μ(x[:, 1]) < ϕ.c
 	ρ(x::AbstractMatrix, ϕ::FlippedPredicate) = -(ϕ.μ(x[:, 1]) - ϕ.c)
 	ρ̃(x::AbstractMatrix, ϕ::FlippedPredicate, w=W) = ρ(x, ϕ)
 
-	ρ_vec(x, ϕ::FlippedPredicate) = map(col -> -(ϕ.μ(col) - ϕ.c), eachcol(x))
-	ρ_vec(x::Trace, ϕ::FlippedPredicate) = ρ_vec(x.x, ϕ)
-	ρ̃_vec(x, ϕ::FlippedPredicate, w=W) = ρ_vec(x, ϕ)
+	ρ(x, ϕ::FlippedPredicate, ::Colon) = map(col -> -(ϕ.μ(col) - ϕ.c), eachcol(x))
+	ρ(x::Trace, ϕ::FlippedPredicate, ::Colon) = ρ(x.x, ϕ, :)
+    ρ̃_vec(x, ϕ::FlippedPredicate, w=W) = ρ_vec(x, ϕ, :)
 end
 
 begin
@@ -105,9 +104,8 @@ begin
 	(ϕ::Negation)(x) = .¬ϕ.ϕ_inner(x)
 	ρ(xₜ, ϕ::Negation) = -ρ(xₜ, ϕ.ϕ_inner)
 	ρ̃(xₜ, ϕ::Negation, w=W) = -ρ̃(xₜ, ϕ.ϕ_inner, w)
-
-	ρ_vec(x, ϕ::Negation) = -ρ_vec(x, ϕ.ϕ_inner)
-	ρ̃_vec(x, ϕ::Negation, w=W) = -ρ̃_vec(x, ϕ.ϕ_inner, w)
+	ρ(x, ϕ::Negation, ::Colon) = -ρ(x, ϕ.ϕ_inner, :)
+    ρ̃_vec(x, ϕ::Negation, w=W) = -ρ̃_vec(x, ϕ.ϕ_inner, w)
 end
 
 
@@ -157,12 +155,13 @@ begin
 	ρ(xₜ, q::Conjunction) = min.(ρ(xₜ, q.ϕ), ρ(xₜ, q.ψ))
 	ρ̃(xₜ, q::Conjunction, w=W) = smoothmin.(ρ̃(xₜ, q.ϕ, w), ρ̃(xₜ, q.ψ, w), w)
 		
-	function ρ_vec(x, q::Conjunction)
-		a, b = ρ_vec(x, q.ϕ), ρ_vec(x, q.ψ)
+
+    function ρ(x, q::Conjunction, ::Colon)
+		a, b = ρ(x, q.ϕ, :), ρ(x, q.ψ, :)
 		n_valid = min(valid_length(a), valid_length(b))
 		return vcat(map(min, @view(a[1:n_valid]), @view(b[1:n_valid])), fill(NaN, length(a) - n_valid))
 	end
-
+    
 	function ρ̃_vec(x, q::Conjunction, w=W)
 		a, b = ρ̃_vec(x, q.ϕ, w), ρ̃_vec(x, q.ψ, w)
 		n_valid = min(valid_length(a), valid_length(b))
@@ -204,13 +203,13 @@ begin
 		end
 	end
 	
-	function ρ_vec(x::AbstractMatrix, □::Always)
-		rhos_children = ρ_vec(x, □.ϕ)
+	function ρ(x::AbstractMatrix, □::Always, ::Colon)
+		rhos_children = ρ(x, □.ϕ, :)
 		n_out, window = vec_windows(□, x, valid_length(rhos_children))
 		return vcat(map(_t -> minimum(@view rhos_children[window(_t)]), 1:n_out),
 			fill(NaN, nsamples(x) - n_out))
 	end
-	
+    
 	
 	# Vectorised robustness of □ϕ over a `Trace`, one entry per sample (strict): entry k
 	# is the min of the child over the real-time window [x.t[k] + lo, x.t[k] + hi], and is
@@ -223,12 +222,13 @@ begin
 	# wider-spaced point may land back on data); a NaN-padded prefix cannot express
 	# "valid, gap, valid", so if any entry past the first gap is evaluable we assert
 	# rather than silently truncate.
-	function ρ_vec(x::Trace, □::Always)
+    
+    function ρ(x::Trace, □::Always, ::Colon)
 		ts = x.t
 		T = length(ts)
 		unbounded = ismissing(□.I)                   # no interval: to the end of the trace
 		lo, hi = unbounded ? (0, 0) : (first(□.I), last(□.I))
-		rhos_children = ρ_vec(x, □.ϕ)                # child series, aligned to samples
+		rhos_children = ρ(x, □.ϕ, :)                # child series, aligned to samples
 		vl = valid_length(rhos_children)
 		t_end = float(last(ts))
 		tol = 1e-9 * max(1.0, abs(float(first(ts))), abs(t_end))  # window-edge fuzz
@@ -245,7 +245,7 @@ begin
 				continue
 			end
 			@assert gap_at == 0 """
-				ρ_vec(::Trace, □): entry $gap_at (t=$(ts[gap_at])) has no trace \
+				ρ(::Trace, □, ::Colon): entry $gap_at (t=$(ts[gap_at])) has no trace \
 				sample in its [t+$lo, t+$hi] window, yet entry $k (t=$(ts[k])) does — \
 				the result cannot be a contiguous NaN-padded prefix without silently \
 				dropping the gap. Resample the trace so every evaluation point in \
@@ -254,7 +254,8 @@ begin
 		end
 		return ρG
 	end
-
+    
+    
 	function ρ̃_vec(x::AbstractMatrix, □::Always, w=W)
 		rhos_children = ρ̃_vec(x, □.ϕ, w)
 		n_out, window = vec_windows(□, x, valid_length(rhos_children))
@@ -294,8 +295,9 @@ begin
 	ρ(x, q::Disjunction) = max(ρ(x, q.ϕ), ρ(x, q.ψ))
 	
 	ρ̃(xₜ, q::Disjunction, w=W) = smoothmax.(ρ̃(xₜ, q.ϕ, w), ρ̃(xₜ, q.ψ, w), w)
-	function ρ_vec(x, q::Disjunction)
-		a, b = ρ_vec(x, q.ϕ), ρ_vec(x, q.ψ)
+
+    function ρ(x, q::Disjunction, ::Colon)
+		a, b = ρ(x, q.ϕ, :), ρ(x, q.ψ, :)
 		n_valid = min(valid_length(a), valid_length(b))
 		return vcat(map(max, @view(a[1:n_valid]), @view(b[1:n_valid])), fill(NaN, length(a) - n_valid))
 	end
@@ -377,8 +379,8 @@ begin
 		end
 	end
 	
-	function ρ_vec(x::AbstractMatrix, ◊::Eventually)
-		rhos_children = ρ_vec(x, ◊.ϕ)
+    function ρ(x::AbstractMatrix, ◊::Eventually, ::Colon)
+		rhos_children = ρ(x, ◊.ϕ, :)
 		n_out, window = vec_windows(◊, x, valid_length(rhos_children))
 		return vcat(map(_t -> maximum(@view rhos_children[window(_t)]), 1:n_out),
 			fill(NaN, nsamples(x) - n_out))
@@ -387,12 +389,13 @@ begin
 	# Mirror of ρ_vec(::Trace, ::Always) with max in place of min: entry k is the
 	# ◊ϕ robustness over the real-time window [x.t[k] + lo, x.t[k] + hi]. See that
 	# method for the strict stop conditions and the sampling-gap assertion.
-	function ρ_vec(x::Trace, ◊::Eventually)
+	
+    function ρ(x::Trace, ◊::Eventually, ::Colon)
 		ts = x.t
 		T = length(ts)
 		unbounded = ismissing(◊.I)                   # no interval: to the end of the trace
 		lo, hi = unbounded ? (0, 0) : (first(◊.I), last(◊.I))
-		rhos_children = ρ_vec(x, ◊.ϕ)                # child series, aligned to samples
+		rhos_children = ρ(x, ◊.ϕ, :)                # child series, aligned to samples
 		vl = valid_length(rhos_children)
 		t_end = float(last(ts))
 		tol = 1e-9 * max(1.0, abs(float(first(ts))), abs(t_end))  # window-edge fuzz
@@ -409,7 +412,7 @@ begin
 				continue
 			end
 			@assert gap_at == 0 """
-				ρ_vec(::Trace, ◊): entry $gap_at (t=$(ts[gap_at])) has no trace \
+				ρ(::Trace, ◊, ::Colon): entry $gap_at (t=$(ts[gap_at])) has no trace \
 				sample in its [t+$lo, t+$hi] window, yet entry $k (t=$(ts[k])) does — \
 				the result cannot be a contiguous NaN-padded prefix without silently \
 				dropping the gap. Resample the trace so every evaluation point in \
