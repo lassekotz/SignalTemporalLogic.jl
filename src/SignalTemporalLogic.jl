@@ -24,6 +24,7 @@ export
     Disjunction,
     Implication,
     Biconditional,
+    Trace,
     Eventually,
     Always,
     Until,
@@ -41,7 +42,6 @@ export
     ∇ρ̃,
     @formula
 
-#include("stl.jl")
-include("stl_nb_strip.jl")
+include("stl.jl")
 
 end # module
