@@ -96,6 +96,8 @@ begin
     ρ̃_vec(x, ϕ::FlippedPredicate, w=W) = ρ_vec(x, ϕ, :)
 end
 
+(ϕ::Union{Predicate, FlippedPredicate})(x::Trace) = ϕ(x.x)    # at the trace's first sample
+
 begin
 	struct Negation{F} <: Formula
 		ϕ_inner::F
@@ -186,6 +188,19 @@ begin
 		end
 		return true
 	end
+
+	# Boolean □ϕ on a Trace, at its first sample t: ϕ holds at every sample in [t + a, t + b]
+	# (to the end of the trace without an interval). The child at sample k sees the trace
+	# from k on. `&` evaluates every child (no early exit), so a nested window that runs
+	# past the end of the trace is rejected, as in ρ.
+	function (□::Always{<:Formula, <:Union{TimeInterval, Missing}})(x::Trace)
+		ts, T = x.t, length(x.t)
+		ismissing(□.I) || first(ts) + last(□.I) <= last(ts) + window_tol(ts) ||
+			throw(ArgumentError("interval $(□.I) runs past the end of the trace (horizon)"))
+		w = resolve_interval(x, □, first(ts))
+		isempty(w) && throw(ArgumentError("no trace sample in the interval $(□.I)"))
+		return mapreduce(k -> □.ϕ(Trace(view(x.x, :, k:T), view(ts, k:T))), &, w)
+	end
 	
 	function ρ(x::AbstractMatrix, □::Always)
 		T = size(x, 2)
@@ -210,22 +225,10 @@ begin
 			fill(NaN, nsamples(x) - n_out))
 	end
     
-	
-	# Vectorised robustness of □ϕ over a `Trace`, one entry per sample (strict): entry k
-	# is the min of the child over the real-time window [x.t[k] + lo, x.t[k] + hi], and is
-	# defined only if that window lies inside the trace and every child entry in it is
-	# defined. Without an interval the window runs from x.t[k] to the end of the trace.
-	# To evaluate from a later time, slice the trace.
-	#
-	# Both stop conditions are monotone in k, so the defined entries form a NaN-padded
-	# prefix. A window left empty by a *gap* in the sampling is not monotone (a later,
-	# wider-spaced point may land back on data); a NaN-padded prefix cannot express
-	# "valid, gap, valid", so if any entry past the first gap is evaluable we assert
-	# rather than silently truncate.
-    	
-	
-	
-    function ρ(x::Trace, □::Always, ::Colon)
+	# Signal-to-signal robustness evaluation, padded by NaN for time stamps in which the
+	# spec reaches beyond the signal. Recursive evaluation of children specs. FOllows the
+	# definition by Fainekos and Pappas
+    function ρ(x::Trace, □::Always{<:Formula, <:Union{TimeInterval, Missing}}, ::Colon)
 		ts = x.t
 		T = length(ts)
 		unbounded = ismissing(□.I)                   # no interval: to the end of the trace
@@ -292,7 +295,7 @@ begin
 	(q::Disjunction)(x::Union{Real, AbstractVector}) = any(q.ϕ(x) .∨ q.ψ(x))
 	ρ(xₜ::Union{Real, AbstractVector}, q::Disjunction) = max.(ρ(xₜ, q.ϕ), ρ(xₜ, q.ψ))
 	
-	(q::Disjunction)(x::AbstractMatrix) = q.ϕ(x) ∨ q.ψ(x)
+	(q::Disjunction)(x::Union{AbstractMatrix, Trace}) = q.ϕ(x) ∨ q.ψ(x)
 	ρ(x, q::Disjunction) = max(ρ(x, q.ϕ), ρ(x, q.ψ))
 	
 	ρ̃(xₜ, q::Disjunction, w=W) = smoothmax.(ρ̃(xₜ, q.ϕ, w), ρ̃(xₜ, q.ψ, w), w)
@@ -338,7 +341,7 @@ end
 
 #Slack varialbe for comparing edges with timestamps `ts`. A grid built by
 # summing steps drifts from its nominal times (e.g. summing 0.1 puts 4th sample at
-# 0.30000000000000004), but that sample must still count as t = 0.3.
+# 0.3000...004), but that sample must still count as t = 0.3.
 window_tol(ts) = 1e-9 * max(1.0, abs(float(first(ts))), abs(float(last(ts))))
 
 # Sample indices of the trace whose time lies in the interval of ϕ seen from t_now.
@@ -359,7 +362,6 @@ begin
 	(◊::Eventually)(x::Union{Real, AbstractVector}) = any(◊.ϕ(x[t]) for t ∈ checked_interval(◊, x))
 	ρ(x::Union{Real, AbstractVector}, ◊::Eventually) = maximum(ρ(x[t′], ◊.ϕ) for t′ ∈ checked_interval(◊, x))
 	ρ̃(x, ◊::Eventually, w=W) = smoothmax([ρ̃(x[t′], ◊.ϕ, w) for t′ ∈ checked_interval(◊, x)], w)
-
 	
 	function (◊::Eventually)(x::AbstractMatrix)
 		T = size(x, 2)
@@ -367,6 +369,15 @@ begin
 			◊.ϕ(view(x, :, _t:T)) && return true    # child sees the rest of the signal, as in ρ
 		end
 		return false
+	end
+
+	function (◊::Eventually{<:Formula, <:Union{TimeInterval, Missing}})(x::Trace)
+		ts, T = x.t, length(x.t)
+		ismissing(◊.I) || first(ts) + last(◊.I) <= last(ts) + window_tol(ts) ||
+			throw(ArgumentError("interval $(◊.I) runs past the end of the trace (horizon)"))
+		w = resolve_interval(x, ◊, first(ts))
+		isempty(w) && throw(ArgumentError("no trace sample in the interval $(◊.I)"))
+		return mapreduce(k -> ◊.ϕ(Trace(view(x.x, :, k:T), view(ts, k:T))), |, w)
 	end
 	
 	function ρ(x::AbstractMatrix, ◊::Eventually)
@@ -393,11 +404,7 @@ begin
 			fill(NaN, nsamples(x) - n_out))
 	end
 	
-	# Mirror of ρ_vec(::Trace, ::Always) with max in place of min: entry k is the
-	# ◊ϕ robustness over the real-time window [x.t[k] + lo, x.t[k] + hi]. See that
-	# method for the strict stop conditions and the sampling-gap assertion.
-	
-    function ρ(x::Trace, ◊::Eventually, ::Colon)
+    function ρ(x::Trace, ◊::Eventually{<:Formula, <:Union{TimeInterval, Missing}}, ::Colon)
 		ts = x.t
 		T = length(ts)
 		unbounded = ismissing(◊.I)                   # no interval: to the end of the trace
@@ -436,6 +443,7 @@ begin
 	end
 end
 
+
 begin
 	struct Until <: Formula
 		ϕ::Formula
@@ -470,7 +478,8 @@ begin
 	end
 end
 
-ρ(x::Trace, 𝒯::T) where {T<:Union{Eventually, Always, Until}}= ρ(x, 𝒯, :)[1]
+const TemporalOperator = Union{Eventually, Always, Until}
+ρ(x::Trace, 𝒯::T) where {T<:TemporalOperator}= ρ(x, 𝒯, :)[1]
 
 # Strict end-of-signal semantics for Vector/Matrix signals. `horizon(ϕ)` is how many
 # samples ϕ looks ahead (an interval 1:b reaches b - 1); an evaluation is defined only
@@ -509,8 +518,6 @@ end
 robustness(xₜ, ϕ::Formula, w=0) = w == 0 ? ρ(xₜ, ϕ) : ρ̃(xₜ, ϕ, w)
 
 smooth_robustness = ρ̃
-
-const TemporalOperator = Union{Eventually, Always, Until}
 
 # Gradients
 
