@@ -1,7 +1,7 @@
 name = "SignalTemporalLogic"
 uuid = "a79a9ddd-d50e-4d85-a979-5d85760e62a0"
 authors = ["Robert Moss <rmoss92@gmail.com>"]
-version = "1.0.0"
+version = "2.0.0"
 
 [deps]
 InteractiveUtils = "b77e0a4c-d291-57a0-90e8-8db25a27a240"
